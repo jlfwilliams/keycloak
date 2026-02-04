@@ -130,6 +130,15 @@ export const ScopeForm = ({ clientScope, save }: ScopeFormProps) => {
       clientScope?.attributes?.["display.on.consent.screen"] ?? "true",
   });
 
+  const includeInTokenScope: string = useWatch({
+    control,
+    name: convertAttributeNameToForm<ClientScopeDefaultOptionalType>(
+      "attributes.include.in.token.scope",
+    ),
+    defaultValue:
+      clientScope?.attributes?.["include.in.token.scope"] ?? "true",
+  });
+
   const dynamicScope = useWatch({
     control,
     name: convertAttributeNameToForm<ClientScopeDefaultOptionalType>(
@@ -287,6 +296,7 @@ export const ScopeForm = ({ clientScope, save }: ScopeFormProps) => {
           name={convertAttributeNameToForm<ClientScopeDefaultOptionalType>(
             "attributes.include.in.token.scope",
           )}
+          defaultValue={includeInTokenScope}
           label={t("includeInTokenScope")}
           labelIcon={t("includeInTokenScopeHelp")}
           stringify
