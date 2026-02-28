@@ -31,16 +31,16 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 import org.keycloak.TokenVerifier;
+import org.keycloak.VCFormat;
 import org.keycloak.admin.client.resource.ClientResource;
 import org.keycloak.common.VerificationException;
 import org.keycloak.common.util.Time;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.oid4vci.CredentialScopeModel;
-import org.keycloak.protocol.oid4vc.issuance.OID4VCAuthorizationDetailResponse;
 import org.keycloak.protocol.oid4vc.issuance.OID4VCIssuerEndpoint;
 import org.keycloak.protocol.oid4vc.issuance.OID4VCIssuerWellKnownProvider;
+import org.keycloak.protocol.oid4vc.issuance.credentialoffer.CredentialOfferState;
 import org.keycloak.protocol.oid4vc.issuance.credentialoffer.CredentialOfferStorage;
-import org.keycloak.protocol.oid4vc.issuance.credentialoffer.CredentialOfferStorage.CredentialOfferState;
 import org.keycloak.protocol.oid4vc.model.Claim;
 import org.keycloak.protocol.oid4vc.model.ClaimDisplay;
 import org.keycloak.protocol.oid4vc.model.Claims;
@@ -51,7 +51,6 @@ import org.keycloak.protocol.oid4vc.model.CredentialResponse;
 import org.keycloak.protocol.oid4vc.model.CredentialsOffer;
 import org.keycloak.protocol.oid4vc.model.ErrorResponse;
 import org.keycloak.protocol.oid4vc.model.ErrorType;
-import org.keycloak.protocol.oid4vc.model.Format;
 import org.keycloak.protocol.oid4vc.model.JwtProof;
 import org.keycloak.protocol.oid4vc.model.OID4VCAuthorizationDetail;
 import org.keycloak.protocol.oid4vc.model.PreAuthorizedCode;
@@ -68,17 +67,19 @@ import org.keycloak.representations.idm.OAuth2ErrorRepresentation;
 import org.keycloak.services.CorsErrorResponseException;
 import org.keycloak.services.managers.AppAuthManager.BearerTokenAuthenticator;
 import org.keycloak.testsuite.util.oauth.AccessTokenResponse;
+import org.keycloak.testsuite.util.oauth.oid4vc.CredentialOfferResponse;
 import org.keycloak.util.JsonSerialization;
 
 import org.apache.http.HttpStatus;
 import org.junit.Assert;
 import org.junit.Test;
 
-import static org.keycloak.OAuth2Constants.OPENID_CREDENTIAL;
 import static org.keycloak.OID4VCConstants.CREDENTIAL_SUBJECT;
+import static org.keycloak.OID4VCConstants.OPENID_CREDENTIAL;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -101,7 +102,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
             OID4VCIssuerEndpoint oid4VCIssuerEndpoint = prepareIssuerEndpoint(session, authenticator);
 
             CorsErrorResponseException exception = Assert.assertThrows(CorsErrorResponseException.class, () ->
-                    oid4VCIssuerEndpoint.getCredentialOfferURI("inexistent-id")
+                    oid4VCIssuerEndpoint.createCredentialOffer("inexistent-id")
             );
             assertEquals("Should return BAD_REQUEST", Response.Status.BAD_REQUEST.getStatusCode(),
                     exception.getResponse().getStatus());
@@ -116,7 +117,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
             OID4VCIssuerEndpoint oid4VCIssuerEndpoint = prepareIssuerEndpoint(session, authenticator);
 
             CorsErrorResponseException exception = Assert.assertThrows(CorsErrorResponseException.class, () ->
-                    oid4VCIssuerEndpoint.getCredentialOfferURI("test-credential", true, "john")
+                    oid4VCIssuerEndpoint.createCredentialOffer("test-credential", true, "john")
             );
             assertEquals("Should return BAD_REQUEST", Response.Status.BAD_REQUEST.getStatusCode(),
                     exception.getResponse().getStatus());
@@ -131,7 +132,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
             OID4VCIssuerEndpoint oid4VCIssuerEndpoint = prepareIssuerEndpoint(session, authenticator);
 
             CorsErrorResponseException exception = Assert.assertThrows(CorsErrorResponseException.class, () ->
-                    oid4VCIssuerEndpoint.getCredentialOfferURI("test-credential", true, "john")
+                    oid4VCIssuerEndpoint.createCredentialOffer("test-credential", true, "john")
             );
             assertEquals("Should return BAD_REQUEST", Response.Status.BAD_REQUEST.getStatusCode(),
                     exception.getResponse().getStatus());
@@ -151,7 +152,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
                 authenticator.setTokenString(token);
                 OID4VCIssuerEndpoint oid4VCIssuerEndpoint = prepareIssuerEndpoint(session, authenticator);
 
-                Response response = oid4VCIssuerEndpoint.getCredentialOfferURI(credentialConfigurationId);
+                Response response = oid4VCIssuerEndpoint.createCredentialOffer(credentialConfigurationId);
 
                 assertEquals("An offer uri should have been returned.", HttpStatus.SC_OK, response.getStatus());
                 CredentialOfferURI credentialOfferURI = JsonSerialization.mapper.convertValue(response.getEntity(),
@@ -314,7 +315,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         String authCode = getAuthorizationCode(oauth, client, "john", scopeName);
         org.keycloak.testsuite.util.oauth.AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
         String token = tokenResponse.getAccessToken();
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
 
         try {
@@ -337,7 +338,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
             Assert.fail("Should have thrown an exception");
         } catch (Exception e) {
             Assert.assertTrue(e instanceof BadRequestException);
-            Assert.assertEquals("No credential builder found for format jwt_vc", e.getMessage());
+            Assert.assertEquals("No credential builder found for format jwt_vc_json", e.getMessage());
         }
     }
 
@@ -372,7 +373,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         String authCode = getAuthorizationCode(oauth, client, "john", scopeName);
         org.keycloak.testsuite.util.oauth.AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
         String token = tokenResponse.getAccessToken();
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
         assertNotNull("authorization_details should be present in the response", authDetailsResponse);
         assertFalse("authorization_details should not be empty", authDetailsResponse.isEmpty());
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
@@ -436,7 +437,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
     }
 
     // Tests the complete flow from
-    // 1. Retrieving the credential-offer-uri
+    // 1. Retrieving the create-credential-offer
     // 2. Using the uri to get the actual credential offer
     // 3. Get the issuer metadata
     // 4. Get the openid-configuration
@@ -449,23 +450,19 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         // 1. Retrieving the credential-offer-uri
         final String credentialConfigurationId = jwtTypeCredentialClientScope.getAttributes()
                 .get(CredentialScopeModel.CONFIGURATION_ID);
-        CredentialOfferURI credentialOfferURI = oauth.oid4vc()
-                .credentialOfferUriRequest()
-                .credentialConfigurationId(credentialConfigurationId)
+        CredentialOfferURI credOfferUri = oauth.oid4vc()
+                .credentialOfferUriRequest(credentialConfigurationId)
                 .preAuthorized(true)
-                .username("john")
+                .targetUser("john")
                 .bearerToken(token)
                 .send()
                 .getCredentialOfferURI();
 
-        assertNotNull("A valid offer uri should be returned", credentialOfferURI);
+        assertNotNull("A valid offer uri should be returned", credOfferUri);
 
         // 2. Using the uri to get the actual credential offer
-        CredentialsOffer credentialsOffer = oauth.oid4vc()
-                .credentialOfferRequest(credentialOfferURI.getNonce())
-                .bearerToken(token)
-                .send()
-                .getCredentialsOffer();
+        CredentialOfferResponse credentialOfferResponse = oauth.oid4vc().doCredentialOfferRequest(credOfferUri);
+        CredentialsOffer credentialsOffer = credentialOfferResponse.getCredentialsOffer();
 
         assertNotNull("A valid offer should be returned", credentialsOffer);
 
@@ -500,7 +497,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         assertNotNull("Access token should be present", theToken);
 
         // Extract credential_identifier from authorization_details in token response
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = accessTokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = accessTokenResponse.getOid4vcAuthorizationDetails();
         assertNotNull("authorization_details should be present in the response", authDetailsResponse);
         assertFalse("authorization_details should not be empty", authDetailsResponse.isEmpty());
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
@@ -643,7 +640,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         String authCode = getAuthorizationCode(oauth, client, "john", scopeName);
         org.keycloak.testsuite.util.oauth.AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
         String token = tokenResponse.getAccessToken();
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
 
         String cNonce = getCNonce();
@@ -749,14 +746,14 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
                             scopeName,
                             jwtVcConfig.getScope());
                     assertEquals("The jwt_vc-credential should be offered in the jwt_vc format.",
-                            Format.JWT_VC,
+                            VCFormat.JWT_VC,
                             jwtVcConfig.getFormat());
 
                     Claims jwtVcClaims = jwtVcConfig.getCredentialMetadata() != null ? jwtVcConfig.getCredentialMetadata().getClaims() : null;
                     assertNotNull("The jwt_vc-credential can optionally provide a claims claim.",
                             jwtVcClaims);
 
-                    assertEquals(6, jwtVcClaims.size());
+                    assertEquals(8, jwtVcClaims.size());
                     {
                         Claim claim = jwtVcClaims.get(0);
                         assertEquals("Has credentialSubject.id", CREDENTIAL_SUBJECT, claim.getPath().get(0));
@@ -814,6 +811,38 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
                     }
                     {
                         Claim claim = jwtVcClaims.get(5);
+                        assertEquals("Has credentialSubject.address_locality", CREDENTIAL_SUBJECT, claim.getPath().get(0));
+                        assertEquals(
+                                "credentialSubject.address.locality mapped correctly (parent claim in path)",
+                                "address",
+                                claim.getPath().get(1)
+                        );
+                        assertEquals(
+                                "credentialSubject.address.locality mapped correctly (nested claim in path)",
+                                "locality",
+                                claim.getPath().get(2)
+                        );
+                        assertFalse("credentialSubject.address.locality is not mandatory", claim.isMandatory());
+                        assertNull("credentialSubject.address.locality has no display", claim.getDisplay());
+                    }
+                    {
+                        Claim claim = jwtVcClaims.get(6);
+                        assertEquals("Has credentialSubject.address.street_address", CREDENTIAL_SUBJECT, claim.getPath().get(0));
+                        assertEquals(
+                                "credentialSubject.address.street_address mapped correctly (parent claim in path)",
+                                "address",
+                                claim.getPath().get(1)
+                        );
+                        assertEquals(
+                                "credentialSubject.address.street_address mapped correctly (nested claim in path)",
+                                "street_address",
+                                claim.getPath().get(2)
+                        );
+                        assertFalse("credentialSubject.address.street_address is not mandatory", claim.isMandatory());
+                        assertNull("credentialSubject.address.street_address has no display", claim.getDisplay());
+                    }
+                    {
+                        Claim claim = jwtVcClaims.get(7);
                         assertEquals("Has credentialSubject.scope-name", CREDENTIAL_SUBJECT, claim.getPath().get(0));
                         assertEquals("credentialSubject.scope-name mapped correctly","scope-name", claim.getPath().get(1));
                         assertFalse("credentialSubject.scope-name is not mandatory", claim.isMandatory());
@@ -919,7 +948,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         String authCode = getAuthorizationCode(oauth, client, "john", scopeName);
         org.keycloak.testsuite.util.oauth.AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
         String token = tokenResponse.getAccessToken();
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
         assertNotNull("authorization_details should be present in the response", authDetailsResponse);
         assertFalse("authorization_details should not be empty", authDetailsResponse.isEmpty());
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
@@ -964,9 +993,9 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         authDetail.setLocations(List.of(credentialIssuer.getCredentialIssuer()));
 
         String authCode = getAuthorizationCode(oauth, client, "john", scopeName);
-        org.keycloak.testsuite.util.oauth.AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
+        AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
         String token = tokenResponse.getAccessToken();
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
 
         testingClient.server(TEST_REALM_NAME).run(session -> {
@@ -1027,15 +1056,16 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
      */
     @Test
     public void testCredentialRequestWithOptionalClientScope() {
-        ClientScopeRepresentation optionalScope = registerOptionalClientScope(
+        ClientScopeRepresentation optionalScope = createOptionalClientScope(
                 "optional-jwt-credential",
                 TEST_DID.toString(),
                 "optional-jwt-credential-config-id",
                 null, null,
-                Format.JWT_VC,
+                VCFormat.JWT_VC,
                 null, null);
-        
-        ClientRepresentation testClient = testRealm().clients().findByClientId(client.getClientId()).get(0);
+
+        optionalScope = registerOptionalClientScope(optionalScope);
+        ClientRepresentation testClient = testRealm().clients().findByClientId(clientId).get(0);
         testRealm().clients().get(testClient.getId()).addOptionalClientScope(optionalScope.getId());
 
         // Extract serializable data before lambda
@@ -1051,7 +1081,7 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         String authCode = getAuthorizationCode(oauth, client, "john", scopeName);
         org.keycloak.testsuite.util.oauth.AccessTokenResponse tokenResponse = getBearerToken(oauth, authCode, authDetail);
         String token = tokenResponse.getAccessToken();
-        List<OID4VCAuthorizationDetailResponse> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
+        List<OID4VCAuthorizationDetail> authDetailsResponse = tokenResponse.getOid4vcAuthorizationDetails();
         String credentialIdentifier = authDetailsResponse.get(0).getCredentialIdentifiers().get(0);
 
         testingClient.server(TEST_REALM_NAME).run(session -> {
@@ -1082,15 +1112,16 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
      */
     @Test
     public void testCannotAssignOid4vciScopeAsDefaultToClient() {
-        ClientScopeRepresentation oid4vciScope = registerOptionalClientScope(
+        ClientScopeRepresentation oid4vciScope = createOptionalClientScope(
                 "test-oid4vci-scope",
                 TEST_DID.toString(),
                 "test-oid4vci-config-id",
                 null, null,
-                Format.JWT_VC,
+                VCFormat.JWT_VC,
                 null, null);
-        
-        ClientRepresentation testClient = testRealm().clients().findByClientId(client.getClientId()).get(0);
+
+        oid4vciScope = registerOptionalClientScope(oid4vciScope);
+        ClientRepresentation testClient = testRealm().clients().findByClientId(clientId).get(0);
         ClientResource clientResource = testRealm().clients().get(testClient.getId());
         
         try {
@@ -1105,14 +1136,14 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
 
     @Test
     public void testCannotAssignOid4vciScopeAsDefaultToRealm() {
-        ClientScopeRepresentation oid4vciScope = registerOptionalClientScope(
+        ClientScopeRepresentation oid4vciScope = createOptionalClientScope(
                 "test-oid4vci-realm-scope",
                 TEST_DID.toString(),
                 "test-oid4vci-realm-config-id",
                 null, null,
-                Format.JWT_VC,
+                VCFormat.JWT_VC,
                 null, null);
-        
+        oid4vciScope = registerOptionalClientScope(oid4vciScope);
         try {
             testRealm().addDefaultDefaultClientScope(oid4vciScope.getId());
             Assert.fail("Expected BadRequestException when trying to assign OID4VCI scope as realm Default");
@@ -1128,13 +1159,14 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
      */
     @Test
     public void testCannotAssignOid4vciScopeWhenRealmDisabled() {
-        ClientScopeRepresentation oid4vciScope = registerOptionalClientScope(
+        ClientScopeRepresentation oid4vciScope = createOptionalClientScope(
                 "test-oid4vci-disabled-scope",
                 TEST_DID.toString(),
                 "test-oid4vci-disabled-config-id",
                 null, null,
-                Format.JWT_VC,
+                VCFormat.JWT_VC,
                 null, null);
+        oid4vciScope = registerOptionalClientScope(oid4vciScope);
 
         testingClient.server(TEST_REALM_NAME).run(session -> {
             RealmModel realm = session.getContext().getRealm();
@@ -1142,9 +1174,9 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
         });
 
         try {
-            ClientRepresentation testClient = testRealm().clients().findByClientId(client.getClientId()).get(0);
+            ClientRepresentation testClient = testRealm().clients().findByClientId(clientId).get(0);
             ClientResource clientResource = testRealm().clients().get(testClient.getId());
-            
+
             try {
                 clientResource.addOptionalClientScope(oid4vciScope.getId());
                 Assert.fail("Expected BadRequestException when OID4VCI is disabled at realm level");
@@ -1159,5 +1191,188 @@ public class OID4VCJWTIssuerEndpointTest extends OID4VCIssuerEndpointTest {
                 realm.setVerifiableCredentialsEnabled(true);
             });
         }
+    }
+
+    /**
+     * Test that credential offer by reference can only be accessed once (replay protection).
+     * This ensures that the credential offer URL with a nonce can only be triggered once,
+     * preventing multiple retrievals of the same pre-authorized code.
+     */
+    @Test
+    public void testCredentialOfferReplayProtection() {
+        String token = getBearerToken(oauth, client, jwtTypeCredentialClientScope.getName());
+        final String credentialConfigurationId = jwtTypeCredentialClientScope.getAttributes()
+                .get(CredentialScopeModel.CONFIGURATION_ID);
+
+        // 1. Retrieving the create-credential-offer
+        CredentialOfferURI credentialOfferURI = oauth.oid4vc()
+                .credentialOfferUriRequest(credentialConfigurationId)
+                .preAuthorized(true)
+                .targetUser("john")
+                .bearerToken(token)
+                .send()
+                .getCredentialOfferURI();
+        assertNotNull("Credential offer URI should not be null", credentialOfferURI);
+
+        String nonce = credentialOfferURI.getNonce();
+        assertNotNull("Nonce should not be null", nonce);
+
+        // 2. First access to the credential offer URL - should succeed
+        CredentialsOffer credentialsOffer = oauth.oid4vc()
+                .credentialOfferRequest(nonce)
+                .bearerToken(token)
+                .send()
+                .getCredentialsOffer();
+        assertNotNull("Credential offer should not be null", credentialsOffer);
+        assertNotNull("Pre-authorized grant should be present", credentialsOffer.getGrants());
+        String preAuthorizedCode = credentialsOffer.getGrants().getPreAuthorizedCode().getPreAuthorizedCode();
+        assertNotNull("Pre-authorized code value should not be null", preAuthorizedCode);
+
+        // 3. Second access to the same credential offer URL - should fail with replay protection error
+        CredentialOfferResponse response = oauth.oid4vc()
+                .credentialOfferRequest(nonce)
+                .bearerToken(token)
+                .send();
+
+        assertEquals("Second access to credential offer should fail with 400 Bad Request",
+                Response.Status.BAD_REQUEST.getStatusCode(), response.getStatusCode());
+        assertEquals("Error type should be INVALID_CREDENTIAL_OFFER_REQUEST",
+                ErrorType.INVALID_CREDENTIAL_OFFER_REQUEST.name(),
+                response.getError());
+        assertTrue("Error description should mention that offer is not found or already consumed",
+                response.getErrorDescription().contains("not found") || response.getErrorDescription().contains("already consumed"));
+    }
+
+    /**
+     * Test that different nonces work independently (each offer has its own state).
+     * This verifies that replay protection is per-nonce and doesn't affect other offers.
+     */
+    @Test
+    public void testCredentialOfferDifferentNoncesIndependent() {
+        String token = getBearerToken(oauth, client, jwtTypeCredentialClientScope.getName());
+        final String credentialConfigurationId = jwtTypeCredentialClientScope.getAttributes()
+                .get(CredentialScopeModel.CONFIGURATION_ID);
+
+        // 1. Create first credential offer
+        CredentialOfferURI credentialOfferURI1 = oauth.oid4vc()
+                .credentialOfferUriRequest(credentialConfigurationId)
+                .preAuthorized(true)
+                .targetUser("john")
+                .bearerToken(token)
+                .send()
+                .getCredentialOfferURI();
+        assertNotNull("First credential offer URI should not be null", credentialOfferURI1);
+        String nonce1 = credentialOfferURI1.getNonce();
+        assertNotNull("First nonce should not be null", nonce1);
+
+        // 2. Create second credential offer (should have different nonce)
+        CredentialOfferURI credentialOfferURI2 = oauth.oid4vc()
+                .credentialOfferUriRequest(credentialConfigurationId)
+                .preAuthorized(true)
+                .targetUser("john")
+                .bearerToken(token)
+                .send()
+                .getCredentialOfferURI();
+        assertNotNull("Second credential offer URI should not be null", credentialOfferURI2);
+        String nonce2 = credentialOfferURI2.getNonce();
+        assertNotNull("Second nonce should not be null", nonce2);
+        assertNotEquals("Nonces should be different for different offers", nonce1, nonce2);
+
+        // 3. Access first offer - should succeed
+        CredentialsOffer credentialsOffer1 = oauth.oid4vc()
+                .credentialOfferRequest(nonce1)
+                .bearerToken(token)
+                .send()
+                .getCredentialsOffer();
+        assertNotNull("First credential offer should not be null", credentialsOffer1);
+
+        // 4. Access second offer - should also succeed (different nonce, independent state)
+        CredentialsOffer credentialsOffer2 = oauth.oid4vc()
+                .credentialOfferRequest(nonce2)
+                .bearerToken(token)
+                .send()
+                .getCredentialsOffer();
+        assertNotNull("Second credential offer should not be null", credentialsOffer2);
+
+        // 5. Verify that accessing first offer again fails (replay protection per-nonce)
+        CredentialOfferResponse response1 = oauth.oid4vc()
+                .credentialOfferRequest(nonce1)
+                .bearerToken(token)
+                .send();
+
+        assertEquals("First offer should fail on second access (replay protection)",
+                Response.Status.BAD_REQUEST.getStatusCode(), response1.getStatusCode());
+        assertEquals("Error type should be INVALID_CREDENTIAL_OFFER_REQUEST",
+                ErrorType.INVALID_CREDENTIAL_OFFER_REQUEST.name(),
+                response1.getError());
+
+        // 6. Verify that accessing second offer again also fails (replay protection per-nonce)
+        CredentialOfferResponse response2 = oauth.oid4vc()
+                .credentialOfferRequest(nonce2)
+                .bearerToken(token)
+                .send();
+
+        assertEquals("Second offer should fail on second access (replay protection)",
+                Response.Status.BAD_REQUEST.getStatusCode(), response2.getStatusCode());
+        assertEquals("Error type should be INVALID_CREDENTIAL_OFFER_REQUEST",
+                ErrorType.INVALID_CREDENTIAL_OFFER_REQUEST.name(),
+                response2.getError());
+    }
+
+    /**
+     * Test that removing the nonce entry (for replay protection) does not invalidate
+     * the Pre-Authorized Code. This verifies that the replay protection mechanism doesn't
+     * interfere with the normal token request flow using the pre-authorized code.
+     */
+    @Test
+    public void testPreAuthorizedCodeValidAfterOfferConsumed() {
+        String token = getBearerToken(oauth, client, jwtTypeCredentialClientScope.getName());
+        final String credentialConfigurationId = jwtTypeCredentialClientScope.getAttributes()
+                .get(CredentialScopeModel.CONFIGURATION_ID);
+
+        // 1. Fetch the Offer URI
+        CredentialOfferURI credentialOfferURI = oauth.oid4vc()
+                .credentialOfferUriRequest(credentialConfigurationId)
+                .preAuthorized(true)
+                .targetUser("john")
+                .bearerToken(token)
+                .send()
+                .getCredentialOfferURI();
+        assertNotNull("Credential offer URI should not be null", credentialOfferURI);
+        String nonce = credentialOfferURI.getNonce();
+        assertNotNull("Nonce should not be null", nonce);
+
+        // 2. Fetch the Offer JSON (this removes the nonce entry for replay protection)
+        CredentialsOffer credentialsOffer = oauth.oid4vc()
+                .credentialOfferRequest(nonce)
+                .bearerToken(token)
+                .send()
+                .getCredentialsOffer();
+        assertNotNull("Credential offer should not be null", credentialsOffer);
+        assertNotNull("Pre-authorized grant should be present", credentialsOffer.getGrants());
+        String preAuthorizedCode = credentialsOffer.getGrants().getPreAuthorizedCode().getPreAuthorizedCode();
+        assertNotNull("Pre-authorized code value should not be null", preAuthorizedCode);
+
+        // 3. Immediately perform the Token Request (Pre-Authorized Code Grant) using the valid code
+        CredentialIssuer credentialIssuer = oauth.oid4vc()
+                .issuerMetadataRequest()
+                .endpoint(credentialsOffer.getIssuerMetadataUrl())
+                .send()
+                .getMetadata();
+        OIDCConfigurationRepresentation openidConfig = oauth
+                .wellknownRequest()
+                .url(credentialIssuer.getAuthorizationServers().get(0))
+                .send()
+                .getOidcConfiguration();
+        assertNotNull("Token endpoint should be present", openidConfig.getTokenEndpoint());
+
+        AccessTokenResponse accessTokenResponse = oauth.oid4vc()
+                .preAuthorizedCodeGrantRequest(preAuthorizedCode)
+                .send();
+        assertEquals("Token request should succeed even after nonce is removed for replay protection",
+                HttpStatus.SC_OK,
+                accessTokenResponse.getStatusCode());
+        assertNotNull("Access token should be present", accessTokenResponse.getAccessToken());
+        assertFalse("Access token should not be empty", accessTokenResponse.getAccessToken().isEmpty());
     }
 }
