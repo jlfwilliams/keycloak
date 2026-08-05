@@ -21,7 +21,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
-import jakarta.persistence.Lob;
 import jakarta.persistence.NamedQueries;
 import jakarta.persistence.NamedQuery;
 import jakarta.persistence.Table;
@@ -54,7 +53,9 @@ public class ClusterEventEntity implements AsynchronousCommitAllowed {
     @Column(name = "SENDER_CLUSTER", nullable = false, length = 200)
     private String senderCluster;
 
-    @Lob
+    // Deliberately not @Lob: on PostgreSQL that maps to a large object (OID),
+    // which is not replicated by logical replication, leaks on row deletion and
+    // is unsupported by PostgreSQL-compatible databases.
     @Column(name = "EVENT_DATA", nullable = false)
     private byte[] eventData;
 

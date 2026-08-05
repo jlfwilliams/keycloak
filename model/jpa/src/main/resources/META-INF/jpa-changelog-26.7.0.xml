@@ -523,4 +523,24 @@
         </createIndex>
     </changeSet>
 
+    <changeSet author="keycloak" id="26.7.0-cluster-event-bytea">
+        <preConditions onFail="MARK_RAN" onSqlOutput="TEST">
+            <dbms type="postgresql"/>
+        </preConditions>
+        <comment>
+            Convert CLUSTER_EVENT.EVENT_DATA from a large object (OID) to BYTEA. Large objects are not
+            replicated by logical replication, leave orphaned pg_largeobject entries behind on row
+            deletion, and are unsupported by PostgreSQL-compatible databases. The OID cannot be cast to
+            BYTEA in place, and cluster events are transient (written, polled and deleted within
+            seconds), so the rows are deleted and the column is recreated rather than converted.
+        </comment>
+        <delete tableName="CLUSTER_EVENT"/>
+        <dropColumn tableName="CLUSTER_EVENT" columnName="EVENT_DATA"/>
+        <addColumn tableName="CLUSTER_EVENT">
+            <column name="EVENT_DATA" type="BYTEA">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
 </databaseChangeLog>
